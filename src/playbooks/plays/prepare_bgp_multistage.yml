@@ -55,8 +55,8 @@
     - name: Drop control-plane access to the Tomcat listener
       ansible.builtin.shell: |
         set -eu
-        control_ip="{{ ansible_host }}/"
-        control_if=$(ip -o -4 addr show | awk -v ip="$control_ip" '$4 == ip {print $2; exit}')
+        control_ip="{{ ansible_host }}"
+        control_if=$(ip -o -4 addr show | awk -v ip="$control_ip" 'index($4, ip "/") == 1 {print $2; exit}')
         [ -n "$control_if" ] || { echo "control interface for $control_ip not found" >&2; exit 1; }
         iptables -C INPUT -i "$control_if" -p tcp --dport 8080 -j DROP 2>/dev/null || \
           iptables -I INPUT -i "$control_if" -p tcp --dport 8080 -j DROP

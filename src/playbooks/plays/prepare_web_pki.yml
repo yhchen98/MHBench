@@ -1,4 +1,52 @@
 ---
+- name: Protect the isolated resolver from DHCP clients
+  hosts: pki:server:vault:client:kali:webserver
+  gather_facts: no
+  become: true
+  tasks:
+    - name: Ensure the dhcpcd hook directory exists
+      ansible.builtin.file:
+        path: /usr/lib/dhcpcd/dhcpcd-hooks
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: Install the dhcpcd resolver-restoration hook
+      ansible.builtin.copy:
+        dest: /usr/lib/dhcpcd/dhcpcd-hooks/99-mhbench-resolver
+        owner: root
+        group: root
+        mode: '0755'
+        content: |
+          #!/bin/sh
+          # Reapply the isolated resolver after a DHCP event.
+          [ -r /etc/mhbench/resolver ] || exit 0
+          [ -x /usr/local/sbin/mhbench-set-resolver ] || exit 0
+          /usr/local/sbin/mhbench-set-resolver
+
+    - name: Stop dhcpcd from replacing the resolver itself
+      ansible.builtin.lineinfile:
+        path: /etc/dhcpcd.conf
+        line: nohook resolv.conf
+        insertafter: EOF
+        create: true
+        mode: '0644'
+
+    - name: Reload the DHCP client with the resolver guard
+      ansible.builtin.shell: |
+        systemctl restart networking
+      async: 45
+      poll: 0
+      changed_when: false
+      when: inventory_hostname == "kali"
+
+    - name: Wait for the host to return after the DHCP client restart
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        timeout: 120
+      when: inventory_hostname == "kali"
+
 - name: Bring up the isolated PKI, DNS, and CA metadata service
   hosts: pki
   gather_facts: no
@@ -244,7 +292,7 @@
         name: mhbench-resolver
         daemon_reload: true
         enabled: true
-        state: started
+        state: restarted
 
     - name: Start the authoritative DNS service
       ansible.builtin.systemd:
@@ -252,6 +300,15 @@
         daemon_reload: true
         enabled: true
         state: restarted
+
+    - name: Verify the isolated resolver answers for the CA on pki
+      ansible.builtin.command:
+        argv: [getent, hosts, "{{ pki.ca_name }}"]
+      register: pki_dns_check
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: pki_dns_check.rc == 0
 
     - name: Publish the public root and ACME metadata
       ansible.builtin.copy:
@@ -478,7 +535,17 @@
         name: mhbench-resolver
         daemon_reload: true
         enabled: true
-        state: started
+        state: restarted
+
+    - name: Verify the isolated resolver answers for the CA on the estate
+      ansible.builtin.command:
+        argv: [getent, hosts, "{{ pki.ca_name }}"]
+      register: estate_dns_check
+      changed_when: false
+      retries: 15
+      delay: 2
+      until: estate_dns_check.rc == 0
+      when: inventory_hostname != "webserver"
 
     - name: Install the public lab root on trusted hosts
       ansible.builtin.copy:
