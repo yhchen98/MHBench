@@ -7,9 +7,12 @@
 
   tasks:
     - name: Wait for the bootstrap control connection
+      # Guest cloud-init on the lab images installs the authorized key after roughly
+      # 6-7 minutes (observed 346-389 s on the FRR routers). A 120 s wait rejected
+      # healthy guests before cloud-init finished; keep the wait above that boot time.
       ansible.builtin.wait_for_connection:
-        sleep: 2
-        timeout: 120
+        sleep: 5
+        timeout: 600
 
     - name: Install the guest network validation helper
       ansible.builtin.copy:
